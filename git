@@ -1,0 +1,8 @@
+cd C:\path\to\WacOS
+
+git status --short
+git rev-parse HEAD   # WacOS build-69 / a3f6361 for clean checkout
+
+git apply --check C:\Users\nikul\WacOS-AppleIntelligence-Siri-YandexGPT-GitHub\WacOS-AppleIntelligence-Siri-YandexGPT.patch
+git apply       C:\Users\nikul\WacOS-AppleIntelligence-Siri-YandexGPT-GitHub\WacOS-AppleIntelligence-Siri-YandexGPT.patch
+git diff --check

@@ -1,0 +1,5 @@
+git apply --check   OK
+git apply           OK
+git diff --check    OK   # на чистом WacOS checkout после применения patch
+README + .gitignore trailing whitespace OK
+target diff stat    56 insertions, 7 deletions, 6 files
