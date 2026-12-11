@@ -1,0 +1,178 @@
+diff --git a/rust-teste/apps/ajustes/src/paginas2.rs b/rust-teste/apps/ajustes/src/paginas2.rs
+index 61e16fb..16639d7 100644
+--- a/rust-teste/apps/ajustes/src/paginas2.rs
++++ b/rust-teste/apps/ajustes/src/paginas2.rs
+@@ -372,6 +372,18 @@ pub fn inteligencia() -> Page {
+                 }
+                 rebuild();
+             }, "Copie o nome do modelo no site do serviço e cole aqui."));
++            if pv.fmt == siri::Formato::Yandex {
++                // o YandexGPT precisa do ID da pasta (folder) da Yandex Cloud no nome do modelo: gpt://<pasta>/<modelo>
++                let pasta = setting("siri_yandex_pasta", "");
++                rows.push(button("Pasta do Yandex Cloud", "Colar ID", move || {
++                    let t = texto_copiado();
++                    let limpo: String = t.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
++                    if !limpo.is_empty() && limpo.len() <= 64 {
++                        set_setting("siri_yandex_pasta", &limpo);
++                    }
++                    rebuild();
++                }, &if pasta.is_empty() { tr("Nenhuma pasta. Copie o ID da pasta no console da Yandex Cloud e clique em Colar ID.") } else { pasta }));
++            }
+             if pv.precisa_chave {
+                 let k = siri::le_chave(prov);
+                 rows.push(button("Chave da API", "Colar chave", move || {
+diff --git a/rust-teste/comum/src/siri.rs b/rust-teste/comum/src/siri.rs
+index ab92fda..148998b 100644
+--- a/rust-teste/comum/src/siri.rs
++++ b/rust-teste/comum/src/siri.rs
+@@ -24,6 +24,8 @@ pub enum Formato {
+     Anthropic,
+     Ollama,
+     Cli,
++    /// o YandexGPT pela API compativel com a OpenAI; o modelo vai como gpt://<pasta>/<modelo>/latest
++    Yandex,
+ }
+ pub struct Provedor {
+     pub nome: &'static str,
+@@ -41,7 +43,7 @@ const fn pv(nome: &'static str, fmt: Formato, host: &'static str, caminho: &'sta
+     Provedor { nome, fmt, host, caminho, caminho_modelos, porta, precisa_chave, preferido, modelos, site }
+ }
+ /// os índices nunca mudam de lugar: só se acrescenta no fim (siri_provedor em ajustes.txt)
+-pub static PROVEDORES: [Provedor; 13] = [
++pub static PROVEDORES: [Provedor; 14] = [
+     pv("Desligada", Formato::Nada, "", "", "", 0, false, "", &[], ""),
+     pv("Google Gemini", Formato::Gemini, "generativelanguage.googleapis.com", "/v1beta/models/{m}:generateContent", "/v1beta/models?pageSize=200", 443, true, "gemini-flash-latest", &["gemini-flash-latest", "gemini-3.8-flash", "gemini-flash-lite-latest", "gemini-pro-latest"], "aistudio.google.com"),
+     pv("Groq", Formato::OpenAi, "api.groq.com", "/openai/v1/chat/completions", "/openai/v1/models", 443, true, "gpt-oss-120b", &["openai/gpt-oss-120b", "llama-3.3-70b-versatile"], "console.groq.com"),
+@@ -56,6 +58,9 @@ pub static PROVEDORES: [Provedor; 13] = [
+     // CLIs instalados no PC: usam a conta que já está entrada neles (sem chave aqui); a pergunta vai pela entrada padrão
+     pv("Codex (local)", Formato::Cli, "", "codex exec --skip-git-repo-check --sandbox read-only --color never --output-last-message ultima.txt -", "", 0, false, "", &[], "developers.openai.com/codex"),
+     pv("Claude Code (local)", Formato::Cli, "", "claude -p", "", 0, false, "", &[], "claude.com/claude-code"),
++    // YandexGPT (Yandex AI Studio): a API compativel com a OpenAI; o ID da pasta fica em siri_yandex_pasta e o
++    // modelo vira gpt://<pasta>/<modelo>/latest na hora do pedido (modelo_uri)
++    pv("YandexGPT", Formato::Yandex, "llm.api.cloud.yandex.net", "/v1/chat/completions", "", 443, true, "yandexgpt", &["yandexgpt", "yandexgpt-lite", "yandexgpt-32k", "yandexgpt-5-pro", "yandexgpt-5-lite"], "aistudio.yandex.ru"),
+ ];
+ 
+ // ---- instruções personalizadas (issue #38): texto livre, linhas com # são comentários, até 8000 caracteres
+@@ -127,6 +132,29 @@ pub fn chave_mascarada(k: &str) -> String {
+     format!("••••{}", if n > 4 { k.chars().skip(n - 4).collect::<String>() } else { String::new() })
+ }
+ 
++// ---- YandexGPT: o ID da pasta (folder) e o nome do modelo formam o modelUri da API
++pub fn pasta_yandex() -> String {
++    let Some(p) = crate::ajustes::caminho_padrao() else { return String::new() };
++    let Ok(m) = crate::ajustes::ler(&p) else { return String::new() };
++    m.get("siri_yandex_pasta").map(|s| s.trim().to_string()).unwrap_or_default()
++}
++/// o modelo como o serviço espera: no YandexGPT, gpt://<pasta>/<modelo>/latest (um nome que já veio pronto passa igual)
++pub fn modelo_uri(pv: &Provedor, modelo: &str) -> String {
++    let m = modelo.trim().trim_matches('/');
++    if pv.fmt != Formato::Yandex || m.is_empty() || m.starts_with("gpt://") {
++        return m.to_string();
++    }
++    let pasta: String = pasta_yandex().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
++    if pasta.is_empty() {
++        return m.to_string();
++    }
++    match m.matches('/').count() {
++        0 => format!("gpt://{pasta}/{m}/latest"),
++        1 => format!("gpt://{pasta}/{m}"),
++        _ => format!("gpt://{m}"),
++    }
++}
++
+ // ---- JSON (o mínimo)
+ pub fn jstr(s: &str) -> String {
+     let mut o = String::from("\"");
+@@ -259,6 +287,7 @@ pub fn cabecalhos(pv: &Provedor, chave: &str) -> String {
+     match pv.fmt {
+         Formato::Gemini => h += &format!("x-goog-api-key: {chave}\r\n"),
+         Formato::Anthropic => h += &format!("x-api-key: {chave}\r\nanthropic-version: 2023-06-01\r\n"),
++        Formato::Yandex => h += &format!("Authorization: Api-Key {chave}\r\n"),
+         _ => h += &format!("Authorization: Bearer {chave}\r\n"),
+     }
+     h
+@@ -497,13 +526,14 @@ pub fn gera(p: usize, mut modelo: String, sistema: &str, pedido: &str) -> Gerado
+     let mut r = Resposta::default();
+     for tentativa in 0..3 {
+         let mut caminho = pv.caminho.to_string();
++        let alvo = modelo_uri(pv, &modelo);
+         let body = match pv.fmt {
+             Formato::Gemini => {
+                 caminho = caminho.replace("{m}", &modelo);
+                 format!("{{\"systemInstruction\":{{\"parts\":[{{\"text\":{}}}]}},\"contents\":[{{\"role\":\"user\",\"parts\":[{{\"text\":{}}}]}}]}}", jstr(sistema), jstr(pedido))
+             }
+             Formato::Anthropic => format!("{{\"model\":{},\"max_tokens\":4096,\"system\":{},\"messages\":[{{\"role\":\"user\",\"content\":{}}}]}}", jstr(&modelo), jstr(sistema), jstr(pedido)),
+-            _ => format!("{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]{}", jstr(&modelo), jstr(sistema), jstr(pedido), if pv.fmt == Formato::Ollama { ",\"stream\":false}" } else { "}" }),
++            _ => format!("{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]{}", jstr(&alvo), jstr(sistema), jstr(pedido), if pv.fmt == Formato::Ollama { ",\"stream\":false}" } else { "}" }),
+         };
+         r = http(pv, "POST", &caminho, &cab, body.as_bytes(), 120000);
+         if r.falha != 0 || tentativa >= 2 {
+diff --git a/rust-teste/shell/src/siri.rs b/rust-teste/shell/src/siri.rs
+index d9cd321..b4c431c 100644
+--- a/rust-teste/shell/src/siri.rs
++++ b/rust-teste/shell/src/siri.rs
+@@ -297,8 +297,8 @@ fn pergunta(q: &str, num: i32, proprio: Option<&str>) -> (String, bool) {
+     let cab = sr::cabecalhos(pv, &chave);
+     drop(chave);
+     // a IA da Ilha no modo agente com um serviço por chave (GitLab #2): a conversa com a ferramenta do PowerShell
+-    if proprio.is_some() && agente_api_ativo() && pv.fmt == Formato::OpenAi {
+-        let r = pergunta_agente_api(pv, &modelo, &cab, &sistema, q, num);
++    if proprio.is_some() && agente_api_ativo() && matches!(pv.fmt, Formato::OpenAi | Formato::Yandex) {
++        let r = pergunta_agente_api(pv, &sr::modelo_uri(pv, &modelo), &cab, &sistema, q, num);
+         drop(cab); // a chave ia no cabeçalho
+         return r;
+     }
+@@ -310,6 +310,7 @@ fn pergunta(q: &str, num: i32, proprio: Option<&str>) -> (String, bool) {
+     let mut r = sr::Resposta { status: 0, falha: 0, corpo: String::new() };
+     for tentativa in 0..3 {
+         let mut caminho = pv.caminho.to_string();
++        let alvo = sr::modelo_uri(pv, &modelo);
+         let body = match pv.fmt {
+             Formato::Gemini => {
+                 caminho = caminho.replace("{m}", &modelo);
+@@ -317,8 +318,8 @@ fn pergunta(q: &str, num: i32, proprio: Option<&str>) -> (String, bool) {
+                 format!("{{\"systemInstruction\":{{\"parts\":[{{\"text\":{}}}]}},\"contents\":[{{\"role\":\"user\",\"parts\":[{{\"text\":{}}}]}}]{}", sr::jstr(&sistema), sr::jstr(q), if web { ",\"tools\":[{\"google_search\":{}}]}" } else { "}" })
+             }
+             Formato::Anthropic => format!("{{\"model\":{},\"max_tokens\":1024,\"system\":{},\"messages\":[{{\"role\":\"user\",\"content\":{}}}]}}", sr::jstr(&modelo), sr::jstr(&sistema), sr::jstr(q)),
+-            // OpenAI e compatíveis (Groq, OpenRouter, Mistral, DeepSeek, xAI, LM Studio) e Ollama
+-            _ => format!("{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]{}", sr::jstr(&modelo), sr::jstr(&sistema), sr::jstr(q), if pv.fmt == Formato::Ollama { ",\"stream\":false}" } else { "}" }),
++            // OpenAI e compatíveis (Groq, OpenRouter, Mistral, DeepSeek, xAI, LM Studio, YandexGPT) e Ollama
++            _ => format!("{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]{}", sr::jstr(&alvo), sr::jstr(&sistema), sr::jstr(q), if pv.fmt == Formato::Ollama { ",\"stream\":false}" } else { "}" }),
+         };
+         r = sr::http(pv, "POST", &caminho, &cab, body.as_bytes(), 60000);
+         log!("siri: {} {modelo} -> {} ({} bytes, erro {})", pv.nome, r.status, r.corpo.len(), r.falha);
+diff --git a/rust-teste/shell/src/siri_agente_api.rs b/rust-teste/shell/src/siri_agente_api.rs
+index c102b49..204cfa8 100644
+--- a/rust-teste/shell/src/siri_agente_api.rs
++++ b/rust-teste/shell/src/siri_agente_api.rs
+@@ -23,7 +23,7 @@ pub fn agente_api_ativo() -> bool {
+         return false;
+     }
+     let p = shell::setting("siri_provedor", "0").parse::<usize>().unwrap_or(0);
+-    PROVEDORES.get(p).is_some_and(|pv| p > 0 && pv.fmt == Formato::OpenAi)
++    PROVEDORES.get(p).is_some_and(|pv| p > 0 && matches!(pv.fmt, Formato::OpenAi | Formato::Yandex))
+ }
+ 
+ // ---- JSON (só o que a resposta com tool_calls precisa: o sr::jle acha um texto, aqui é preciso a estrutura)
+diff --git a/src/comum/idioma_en.inc b/src/comum/idioma_en.inc
+index 7c65fcd..e1f334d 100644
+--- a/src/comum/idioma_en.inc
++++ b/src/comum/idioma_en.inc
+@@ -1832,3 +1832,6 @@
+ { L"Aplica um filtro monocromático aos ícones originais na barra de menus. O estilo Minimal usa ícones macOS integrados apenas para aplicativos compatíveis.", L"Applies a monochrome grayscale filter to original app icons in the menu bar. Minimal style uses built-in macOS-style icons for supported apps only." },
+ { L"Armazenamento na Nuvem", L"Cloud Storage" },
+ { L"Locais Remotos", L"Remote Locations" },
++{ L"Pasta do Yandex Cloud", L"Yandex Cloud folder" },
++{ L"Colar ID", L"Paste ID" },
++{ L"Nenhuma pasta. Copie o ID da pasta no console da Yandex Cloud e clique em Colar ID.", L"No folder. Copy the folder ID in the Yandex Cloud console and click Paste ID." },
+diff --git a/src/comum/idioma_ru.inc b/src/comum/idioma_ru.inc
+index 69586ee..207bfa3 100644
+--- a/src/comum/idioma_ru.inc
++++ b/src/comum/idioma_ru.inc
+@@ -1818,3 +1818,6 @@
+ { L"Aplica um filtro monocromático aos ícones originais na barra de menus. O estilo Minimal usa ícones macOS integrados apenas para aplicativos compatíveis.", L"Применяет монохромный фильтр к оригинальным значкам приложений в строке меню. Минималистичный стиль использует встроенные значки в стиле macOS только для поддерживаемых приложений." },
+ { L"Armazenamento na Nuvem", L"Облачное хранилище" },
+ { L"Locais Remotos", L"Удалённые места" },
++{ L"Pasta do Yandex Cloud", L"Папка Yandex Cloud" },
++{ L"Colar ID", L"Вставить ID" },
++{ L"Nenhuma pasta. Copie o ID da pasta no console da Yandex Cloud e clique em Colar ID.", L"Папка не задана. Скопируйте ID папки в консоли Yandex Cloud и нажмите «Вставить ID»." },
